@@ -2,7 +2,7 @@
 build/
 build-*/
 my_redis_server
-cacheproxy
+/proxy/cacheproxy
 *.o
 *.d
 
