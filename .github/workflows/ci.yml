@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  server:
+    name: C++ server (build + unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -j
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-binary
+          path: build/my_redis_server
+
+  sanitizers:
+    name: C++ server under ThreadSanitizer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with TSan
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=thread -g"
+          cmake --build build -j
+      - name: Unit tests
+        run: ./build/unit_tests
+
+  proxy:
+    name: Go proxy (vet + race tests + end-to-end)
+    needs: server
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proxy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-binary
+          path: bin
+      - run: chmod +x ../bin/my_redis_server
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - name: Tests (race detector, includes end-to-end against real servers)
+        run: go test -race ./...
+        env:
+          CACHE_SERVER_BIN: ${{ github.workspace }}/bin/my_redis_server
+
+  smoke:
+    name: Benchmark smoke test
+    needs: server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-binary
+          path: bin
+      - name: Install redis-tools
+        run: sudo apt-get update && sudo apt-get install -y redis-tools
+      - name: 200 concurrent clients
+        run: |
+          chmod +x bin/my_redis_server
+          bin/my_redis_server --port 7777 --save-interval 0 &
+          sleep 1
+          timeout 120 redis-benchmark -p 7777 -t set,get -n 100000 -r 100000 -c 200 -q
+
+  docker:
+    name: Docker images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t cache-server .
+      - run: docker build -t cacheproxy ./proxy
+      - name: Compose up and round-trip a key through the proxy
+        run: |
+          docker compose up -d --build
+          sleep 3
+          sudo apt-get update && sudo apt-get install -y redis-tools
+          redis-cli -p 7000 SET ci ok
+          test "$(redis-cli -p 7000 GET ci)" = "ok"
+          curl -fs localhost:9100/healthz
+          docker compose down

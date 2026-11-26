@@ -1,0 +1,6 @@
+build
+build-*
+*.db
+*.tmp
+*.log
+my_redis_server

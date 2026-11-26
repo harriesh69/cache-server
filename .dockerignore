@@ -1,0 +1,7 @@
+build
+build-*
+proxy
+*.db
+*.log
+my_redis_server
+obj

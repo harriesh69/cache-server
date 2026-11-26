@@ -1,0 +1,14 @@
+# build output
+build/
+build-*/
+my_redis_server
+cacheproxy
+*.o
+*.d
+
+# runtime files
+*.db
+*.my_rdb
+*.tmp
+*.log
+obj/
